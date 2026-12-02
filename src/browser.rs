@@ -13,6 +13,9 @@ use crate::config::CustomBrowser;
 /// it must be exact); unverified ids would silently open nothing.
 /// `firefox@beta` / `firefox@esr` are absent: they install as `Firefox.app`
 /// with the same bundle id as `firefox`.
+/// `google-chrome@beta` / `google-chrome@canary` have no `quit:`; their ids
+/// come from the `~/Library/Preferences/<bundle id>.plist` in the cask's
+/// `zap:` stanza.
 pub const BUILTIN: &[(&str, &str)] = &[
     // Not in `quit:`; matches MAC_BUNDLE_ID in brave-core's BRANDING.
     ("brave-browser", "com.brave.Browser"),
@@ -23,6 +26,8 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ),
     ("firefox@nightly", "org.mozilla.nightly"),
     ("google-chrome", "com.google.Chrome"),
+    ("google-chrome@beta", "com.google.Chrome.beta"),
+    ("google-chrome@canary", "com.google.Chrome.canary"),
     ("google-chrome@dev", "com.google.Chrome.dev"),
     ("microsoft-edge", "com.microsoft.edgemac"),
     ("microsoft-edge@beta", "com.microsoft.edgemac.Beta"),
@@ -111,6 +116,97 @@ impl fmt::Display for BundleId {
     }
 }
 
+/// A browser profile to open URLs in.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ProfileName(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidProfileName {
+    #[error("profile must not be empty")]
+    Empty,
+    #[error("invalid profile `{0}`: must not start with `-` or contain control characters")]
+    Malformed(String),
+}
+
+impl ProfileName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ProfileName {
+    type Error = InvalidProfileName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        match name.trim() {
+            "" => Err(InvalidProfileName::Empty),
+            // A leading `-` would be read as another flag where the profile
+            // is its own argv element (Firefox's `-P <name>`).
+            trimmed if trimmed.starts_with('-') || trimmed.chars().any(char::is_control) => {
+                Err(InvalidProfileName::Malformed(trimmed.to_owned()))
+            }
+            trimmed => Ok(Self(trimmed.to_owned())),
+        }
+    }
+}
+
+impl fmt::Display for ProfileName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// How a browser is told on its command line which profile to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileStyle {
+    /// `--profile-directory=<name>`
+    Chromium,
+    /// `-P <name>`
+    Firefox,
+}
+
+/// A profile paired with the way its browser is told to use it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub style: ProfileStyle,
+    pub name: ProfileName,
+}
+
+/// Bundle ids whose browser accepts a profile on its command line, sorted.
+///
+/// Limited to the browsers the user chose to support (see "Browser profiles"
+/// in CLAUDE.md for which of them were launched on a real machine and how to
+/// check a new one). Other Chromium or Firefox derivatives are not added by
+/// analogy: a flag a browser ignores opens the wrong profile or stops at a
+/// dialog, and `open` still exits 0, so trier could not notice and fall back.
+pub const PROFILE_STYLES: &[(&str, ProfileStyle)] = &[
+    ("com.google.Chrome", ProfileStyle::Chromium),
+    ("com.google.Chrome.beta", ProfileStyle::Chromium),
+    ("com.google.Chrome.canary", ProfileStyle::Chromium),
+    ("com.google.Chrome.dev", ProfileStyle::Chromium),
+    ("org.mozilla.firefox", ProfileStyle::Firefox),
+    ("org.mozilla.firefoxdeveloperedition", ProfileStyle::Firefox),
+    ("org.mozilla.nightly", ProfileStyle::Firefox),
+];
+
+/// How `bundle_id` takes a profile, or `None` if trier cannot select one.
+pub fn profile_style(bundle_id: &BundleId) -> Option<ProfileStyle> {
+    PROFILE_STYLES
+        .iter()
+        .find(|(id, _)| *id == bundle_id.as_str())
+        .map(|(_, style)| *style)
+}
+
+/// The app as shown in output, logs and alerts: the bundle id, plus the
+/// profile when there is one.
+pub fn app_label(bundle_id: &BundleId, profile: Option<&Profile>) -> String {
+    match profile {
+        Some(profile) => format!("{bundle_id}, profile {}", profile.name),
+        None => bundle_id.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     BuiltIn,
@@ -120,34 +216,57 @@ pub enum Origin {
 /// Built-in browsers merged with the config's `[browsers]` table.
 #[derive(Debug, Clone)]
 pub struct BrowserRegistry {
-    entries: BTreeMap<BrowserName, (BundleId, Origin)>,
+    entries: BTreeMap<BrowserName, Entry>,
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    bundle_id: BundleId,
+    origin: Origin,
+    profile: Option<Profile>,
 }
 
 impl BrowserRegistry {
     pub fn new(custom: &BTreeMap<BrowserName, CustomBrowser>) -> Self {
         let builtin = BUILTIN.iter().map(|(name, id)| {
-            (
-                BrowserName((*name).to_owned()),
-                (BundleId((*id).to_owned()), Origin::BuiltIn),
-            )
+            let entry = Entry {
+                bundle_id: BundleId((*id).to_owned()),
+                origin: Origin::BuiltIn,
+                profile: None,
+            };
+            (BrowserName((*name).to_owned()), entry)
         });
-        let custom = custom
-            .iter()
-            .map(|(name, b)| (name.clone(), (b.bundle_id.clone(), Origin::Custom)));
+        let custom = custom.iter().map(|(name, b)| {
+            let profile = b
+                .profile
+                .clone()
+                .and_then(|name| profile_style(&b.bundle_id).map(|style| Profile { style, name }));
+            let entry = Entry {
+                bundle_id: b.bundle_id.clone(),
+                origin: Origin::Custom,
+                profile,
+            };
+            (name.clone(), entry)
+        });
         Self {
             entries: builtin.chain(custom).collect(),
         }
     }
 
     pub fn resolve(&self, name: &BrowserName) -> Option<&BundleId> {
-        self.entries.get(name).map(|(id, _)| id)
+        self.entries.get(name).map(|e| &e.bundle_id)
+    }
+
+    /// The profile `name` opens URLs in, if it sets one.
+    pub fn profile(&self, name: &BrowserName) -> Option<&Profile> {
+        self.entries.get(name).and_then(|e| e.profile.as_ref())
     }
 
     /// Entries sorted by name.
     pub fn iter(&self) -> impl Iterator<Item = (&BrowserName, &BundleId, Origin)> {
         self.entries
             .iter()
-            .map(|(name, (id, origin))| (name, id, *origin))
+            .map(|(name, e)| (name, &e.bundle_id, e.origin))
     }
 }
 
@@ -171,7 +290,16 @@ mod tests {
     fn custom(id: &str) -> CustomBrowser {
         CustomBrowser {
             bundle_id: BundleId::try_from(id.to_owned()).unwrap(),
+            profile: None,
         }
+    }
+
+    fn bundle_id(s: &str) -> BundleId {
+        BundleId::try_from(s.to_owned()).unwrap()
+    }
+
+    fn profile_name(s: &str) -> ProfileName {
+        ProfileName::try_from(s.to_owned()).unwrap()
     }
 
     #[test]
@@ -288,5 +416,103 @@ mod tests {
             Some("com.google.Chrome")
         );
         assert_eq!(builtin_bundle_id(&name("firefox@dev")), None);
+    }
+
+    #[test]
+    fn profile_name_is_trimmed() {
+        assert_eq!(profile_name(" Profile 1\n").as_str(), "Profile 1");
+    }
+
+    #[test]
+    fn profile_name_rejects_blank() {
+        assert_eq!(
+            ProfileName::try_from(" \t".to_owned()),
+            Err(InvalidProfileName::Empty)
+        );
+    }
+
+    #[test]
+    fn profile_name_rejects_leading_dash_and_control_characters() {
+        for bad in ["-P", " --profile-directory=x", "work\nhome", "a\u{7}"] {
+            assert!(
+                matches!(
+                    ProfileName::try_from(bad.to_owned()),
+                    Err(InvalidProfileName::Malformed(_))
+                ),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_name_accepts_inner_spaces() {
+        assert_eq!(profile_name("Profile 12").to_string(), "Profile 12");
+    }
+
+    #[test]
+    fn profile_styles_table_is_sorted_and_unique() {
+        assert!(PROFILE_STYLES.windows(2).all(|w| w[0].0 < w[1].0));
+    }
+
+    #[test]
+    fn every_profile_style_bundle_id_is_a_builtin_bundle_id() {
+        for (id, _) in PROFILE_STYLES {
+            assert!(BUILTIN.iter().any(|(_, b)| b == id), "{id}");
+        }
+    }
+
+    #[test]
+    fn profile_style_is_known_for_chrome_and_firefox() {
+        assert_eq!(
+            profile_style(&bundle_id("com.google.Chrome")),
+            Some(ProfileStyle::Chromium)
+        );
+        assert_eq!(
+            profile_style(&bundle_id("org.mozilla.firefoxdeveloperedition")),
+            Some(ProfileStyle::Firefox)
+        );
+    }
+
+    #[test]
+    fn profile_style_is_unknown_for_safari() {
+        assert_eq!(profile_style(&bundle_id("com.apple.Safari")), None);
+    }
+
+    #[test]
+    fn app_label_names_the_profile_only_when_set() {
+        let id = bundle_id("com.google.Chrome");
+        let profile = Profile {
+            style: ProfileStyle::Chromium,
+            name: profile_name("Profile 1"),
+        };
+        assert_eq!(app_label(&id, None), "com.google.Chrome");
+        assert_eq!(
+            app_label(&id, Some(&profile)),
+            "com.google.Chrome, profile Profile 1"
+        );
+    }
+
+    #[test]
+    fn registry_exposes_the_profile_of_a_custom_browser() {
+        let mut work = custom("com.google.Chrome");
+        work.profile = Some(profile_name("Profile 1"));
+        let registry = BrowserRegistry::new(&BTreeMap::from([(name("chrome-work"), work)]));
+        assert_eq!(
+            registry.profile(&name("chrome-work")),
+            Some(&Profile {
+                style: ProfileStyle::Chromium,
+                name: profile_name("Profile 1"),
+            })
+        );
+    }
+
+    #[test]
+    fn builtin_browsers_have_no_profile() {
+        let registry = BrowserRegistry::new(&BTreeMap::new());
+        assert!(
+            BUILTIN
+                .iter()
+                .all(|(n, _)| registry.profile(&name(n)).is_none())
+        );
     }
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use url::Url;
 
-use crate::browser::BundleId;
+use crate::browser::{BundleId, Profile, app_label};
 use crate::cli::open::Opener;
 use crate::config::{Config, ConfigError};
 use crate::paths::PathsError;
@@ -76,22 +76,24 @@ fn route(
             return false;
         }
     };
+    let profile = decision.profile.as_ref();
+    let app = app_label(&decision.bundle_id, profile);
     log::info!(
-        "{} -> {} ({}) by {}",
+        "{} -> {} ({app}) by {}",
         decision.url,
         decision
             .browser
             .as_ref()
             .map_or("recorded system default".to_owned(), ToString::to_string),
-        decision.bundle_id,
         decision.source
     );
-    let Err(e) = opener(&decision.bundle_id, url) else {
+    let Err(e) = opener(&decision.bundle_id, profile, url) else {
         return true;
     };
-    let message = format!("could not open {url} in {}: {e}", decision.bundle_id);
+    let message = format!("could not open {url} in {app}: {e}");
     log::error!("{message}");
-    // Retrying the same app would fail the same way.
+    // Retrying the same app would fail the same way, with or without the
+    // profile.
     let other = recorded.filter(|id| **id != decision.bundle_id);
     alert(&fall_back(url, &message, other, opener));
     false
@@ -104,22 +106,29 @@ fn open_local_file(
     opener: Opener,
     alert: Alert,
 ) -> bool {
-    let configured = config.and_then(|config| {
+    let configured: Option<(BundleId, Option<Profile>)> = config.and_then(|config| {
         let name = config.default_browser.as_ref()?;
-        config.registry().resolve(name).cloned()
+        let registry = config.registry();
+        let bundle_id = registry.resolve(name)?.clone();
+        Some((bundle_id, registry.profile(name).cloned()))
     });
-    let Some(bundle_id) = configured.as_ref().or(recorded) else {
+    let Some((bundle_id, profile)) = configured
+        .as_ref()
+        .map(|(id, profile)| (id, profile.as_ref()))
+        .or(recorded.map(|id| (id, None)))
+    else {
         let message =
             format!("no browser to open the local file {url}: set `default_browser` in the config");
         log::error!("{message}");
         alert(&message);
         return false;
     };
-    log::info!("{url} -> {bundle_id} (local file)");
-    match opener(bundle_id, url) {
+    let app = app_label(bundle_id, profile);
+    log::info!("{url} -> {app} (local file)");
+    match opener(bundle_id, profile, url) {
         Ok(()) => true,
         Err(e) => {
-            let message = format!("could not open {url} in {bundle_id}: {e}");
+            let message = format!("could not open {url} in {app}: {e}");
             log::error!("{message}");
             alert(&message);
             false
@@ -128,11 +137,13 @@ fn open_local_file(
 }
 
 /// Opens `url` in the recorded default, returning the alert text.
+///
+/// No profile: the state records only a bundle id.
 fn fall_back(url: &Url, message: &str, recorded: Option<&BundleId>, opener: Opener) -> String {
     let Some(bundle_id) = recorded else {
         return message.to_owned();
     };
-    match opener(bundle_id, url) {
+    match opener(bundle_id, None, url) {
         Ok(()) => {
             log::info!("{url} -> {bundle_id} (recorded system default, after an error)");
             format!("{message}\n\nOpened {url} in {bundle_id} instead.")
@@ -170,8 +181,8 @@ mod tests {
         logs: Vec<String>,
     }
 
-    /// Dispatches `inputs`; the fake opener fails for host `fail.example`
-    /// and for the bundle id `com.example.Broken`.
+    /// Dispatches `inputs`; the fake opener fails for host `fail.example`,
+    /// for the bundle id `com.example.Broken` and for the profile `broken`.
     fn run(inputs: &[&str], config: &Path, state: &Path) -> Run {
         test_support::capture_logs();
         let mut launched = Vec::new();
@@ -181,14 +192,20 @@ mod tests {
             &inputs,
             config,
             Ok(state.to_owned()),
-            &mut |id: &BundleId, url: &Url| {
-                if url.host_str() == Some("fail.example") || id.as_str() == "com.example.Broken" {
+            &mut |id: &BundleId, profile: Option<&Profile>, url: &Url| {
+                if url.host_str() == Some("fail.example")
+                    || id.as_str() == "com.example.Broken"
+                    || profile.is_some_and(|p| p.name.as_str() == "broken")
+                {
                     return Err(MacosError::Spawn {
                         program: "fake-open".to_owned(),
                         source: std::io::Error::other("refused"),
                     });
                 }
-                launched.push(format!("{id} {url}"));
+                launched.push(match profile {
+                    Some(p) => format!("{id} [{}] {url}", p.name),
+                    None => format!("{id} {url}"),
+                });
                 Ok(())
             },
             &mut |message: &str| alerts.push(message.to_owned()),
@@ -338,7 +355,7 @@ mod tests {
                 what: "state",
                 xdg_var: "XDG_STATE_HOME",
             }),
-            &mut |_: &BundleId, _: &Url| {
+            &mut |_: &BundleId, _: Option<&Profile>, _: &Url| {
                 launched += 1;
                 Ok(())
             },
@@ -479,6 +496,96 @@ mod tests {
         assert_eq!(
             r.logs[1],
             "INFO https://example.com/ -> com.example.Previous (recorded system default, after an error)"
+        );
+    }
+
+    fn profile_config(name: &str, profile: &str) -> PathBuf {
+        temp_file(
+            "dispatch",
+            name,
+            &format!(
+                "version = 1\ndefault_browser = \"chrome-work\"\n\
+                 [browsers.chrome-work]\nbundle_id = \"com.google.Chrome\"\nprofile = \"{profile}\"\n\
+                 [[rules]]\nhosts = [\"example.com\"]\nbrowser = \"chrome-work\"\n"
+            ),
+        )
+    }
+
+    #[test]
+    fn rule_browser_opens_in_its_profile() {
+        let config = profile_config("profile-rule.toml", "Profile 1");
+        let r = run(&["https://example.com/"], &config, Path::new(NO_STATE));
+        assert!(r.ok);
+        assert_eq!(
+            r.launched,
+            ["com.google.Chrome [Profile 1] https://example.com/"]
+        );
+        assert!(r.alerts.is_empty());
+    }
+
+    #[test]
+    fn local_file_opens_in_the_profile_of_default_browser() {
+        let config = profile_config("profile-file.toml", "Profile 1");
+        let r = run(
+            &["file:///Users/me/report.html"],
+            &config,
+            Path::new(NO_STATE),
+        );
+        assert!(r.ok);
+        assert_eq!(
+            r.launched,
+            ["com.google.Chrome [Profile 1] file:///Users/me/report.html"]
+        );
+    }
+
+    #[test]
+    fn fallback_after_a_failed_profile_launch_uses_no_profile() {
+        let config = profile_config("profile-broken.toml", "broken");
+        let state = state_with("profile-broken-state.toml", "com.example.Previous");
+        let r = run(&["https://example.com/"], &config, &state);
+        assert!(!r.ok);
+        assert_eq!(r.launched, ["com.example.Previous https://example.com/"]);
+        assert!(
+            r.alerts[0].starts_with(
+                "could not open https://example.com/ in com.google.Chrome, profile broken"
+            ),
+            "{:?}",
+            r.alerts
+        );
+        assert!(
+            r.alerts[0].contains("Opened https://example.com/ in com.example.Previous instead."),
+            "{:?}",
+            r.alerts
+        );
+    }
+
+    #[test]
+    fn local_file_that_fails_to_open_in_a_profile_names_it_in_the_alert() {
+        let config = profile_config("profile-file-broken.toml", "broken");
+        let r = run(
+            &["file:///Users/me/report.html"],
+            &config,
+            Path::new(NO_STATE),
+        );
+        assert!(!r.ok);
+        assert!(
+            r.alerts[0].starts_with(
+                "could not open file:///Users/me/report.html in com.google.Chrome, profile broken"
+            ),
+            "{:?}",
+            r.alerts
+        );
+    }
+
+    #[test]
+    fn routing_log_names_the_profile() {
+        let config = profile_config("profile-log.toml", "Profile 1");
+        let r = run(&["https://example.com/"], &config, Path::new(NO_STATE));
+        assert_eq!(
+            r.logs,
+            [
+                "INFO https://example.com/ -> chrome-work (com.google.Chrome, profile Profile 1) by rules[0] (example.com)"
+            ]
         );
     }
 }

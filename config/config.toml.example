@@ -15,9 +15,10 @@ version = 1
 # Any built-in name or a name defined under [browsers].
 # Built-in names are Homebrew cask tokens:
 #   brave-browser, firefox, firefox@developer-edition, firefox@nightly,
-#   google-chrome, google-chrome@dev, microsoft-edge, microsoft-edge@beta,
-#   microsoft-edge@dev, mullvad-browser, opera, orion, safari, tor-browser,
-#   ungoogled-chromium, vivaldi, waterfox, zen
+#   google-chrome, google-chrome@beta, google-chrome@canary, google-chrome@dev,
+#   microsoft-edge, microsoft-edge@beta, microsoft-edge@dev, mullvad-browser,
+#   opera, orion, safari, tor-browser, ungoogled-chromium, vivaldi, waterfox,
+#   zen
 default_browser = "safari"
 
 # Custom browsers, keyed by the name rules refer to. Optional.
@@ -27,6 +28,17 @@ default_browser = "safari"
 #   mdls -name kMDItemCFBundleIdentifier -raw /Applications/<App>.app
 [browsers."firefox@dev"]
 bundle_id = "org.mozilla.firefoxdeveloperedition"
+
+# profile: Optional. Opens links in that profile of the browser. Only Google
+#          Chrome (stable, beta, dev, canary) and Firefox (stable, beta,
+#          developer-edition, nightly) are supported.
+#            Chrome: the profile's directory name, shown as the last part of
+#                    "Profile Path" on chrome://version (`Default`, `Profile 1`).
+#            Firefox: the profile name listed on about:profiles.
+# To add a profile to a built-in name, redefine it here with the same bundle_id.
+[browsers.chrome-work]
+bundle_id = "com.google.Chrome"
+profile = "Profile 1"
 
 # Rules are evaluated in file order; the first rule with a matching host wins.
 #
