@@ -62,6 +62,10 @@ default_browser = "safari"
 [browsers."firefox@dev"]
 bundle_id = "org.mozilla.firefoxdeveloperedition"
 
+[browsers.chrome-work]
+bundle_id = "com.google.Chrome"
+profile = "Profile 1"
+
 [[rules]]
 hosts = ["github.com/ab-company/**"]
 browser = "firefox@developer-edition"
@@ -84,6 +88,7 @@ include_subdomains = true
 | `default_browser`             | no       | Browser for URLs no rule matches.                    |
 | `[browsers.<name>]`           | no       | A custom browser (or an override of a built-in one). |
 | `[browsers.<name>].bundle_id` | yes      | The app's bundle identifier.                         |
+| `[browsers.<name>].profile`   | no       | The browser profile to open links in (see below).    |
 | `[[rules]]`                   | no       | Rules, evaluated in file order.                      |
 | `rules[].hosts`               | yes      | Non-empty list of host patterns (see below).         |
 | `rules[].browser`             | yes      | A built-in or custom browser name.                   |
@@ -130,6 +135,30 @@ Any other app needs a `[browsers]` entry with its bundle identifier. `trier brow
 ```sh
 mdls -name kMDItemCFBundleIdentifier -raw /Applications/Example.app
 ```
+
+#### Profiles
+
+`profile` opens links in one profile of a browser instead of whichever profile you used last. It is supported for these browsers only (by bundle id, so a custom name pointing at the same app works too):
+
+- Google Chrome: `google-chrome`, `google-chrome@beta`, `google-chrome@canary`, `google-chrome@dev`
+- Firefox: `firefox` (also Firefox Beta, which installs as the same app), `firefox@developer-edition`, `firefox@nightly`
+
+Setting `profile` for any other browser, including other Chromium- or Firefox-based ones, is a config error.
+
+The value is:
+
+- Chrome: the profile's directory name, the last part of "Profile Path" on `chrome://version` (`Default`, `Profile 1`). Not the name shown in the profile menu.
+- Firefox: the profile name listed on `about:profiles`.
+
+To give a built-in name a profile, redefine it with the same bundle id:
+
+```toml
+[browsers.google-chrome]
+bundle_id = "com.google.Chrome"
+profile = "Profile 1"
+```
+
+trier does not check that the profile exists. With a misspelled name, Chrome creates a new profile and Firefox shows its profile picker. `trier explain <URL>` shows the profile on its `profile:` line.
 
 ### Recipes
 
@@ -185,6 +214,26 @@ browser = "example"
 
 `trier browsers` then lists it as `custom` with its install path. Defining a built-in name (for example `[browsers.safari]`) replaces that built-in's bundle id; `trier check` reports the override.
 
+#### A work profile in the same browser
+
+```toml
+default_browser = "chrome-personal"
+
+[browsers.chrome-work]
+bundle_id = "com.google.Chrome"
+profile = "Profile 1"
+
+[browsers.chrome-personal]
+bundle_id = "com.google.Chrome"
+profile = "Default"
+
+[[rules]]
+hosts = ["github.com/ab-company/**"]
+browser = "chrome-work"
+```
+
+Work repositories open in the `Profile 1` window and everything else in `Default`. See [Profiles](#profiles) for the browsers that support this and how to find the value.
+
 #### Specific rules before broad ones
 
 The first matching rule wins, so a narrow rule must come before a broad one for the same host:
@@ -210,7 +259,7 @@ warning: rules[1] never matches: every host is already matched by rules[0]
 | Command       | Example                                             | What it does                                                                                     |
 | ------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `check`       | `trier check`                                       | Validate the config; also warns about shadowed rules and browsers that are not installed.        |
-| `explain`     | `trier explain https://github.com/ab-company/trier` | Show the matched rule (or fallback), browser, bundle id and app path.                            |
+| `explain`     | `trier explain https://github.com/ab-company/trier` | Show the matched rule (or fallback), browser, bundle id, profile and app path.                   |
 | `open`        | `trier open https://example.com https://github.com` | Open URLs in their decided browsers.                                                             |
 | `browsers`    | `trier browsers`                                    | List built-in and custom browsers and where they are installed. Works without a config.          |
 | `register`    | `trier register`                                    | Generate `~/Applications/Trier.app` and make it the default browser.                             |
@@ -246,7 +295,7 @@ The skill is embedded in the binary, so it matches the installed version; run `t
 ## How it works
 
 - `trier register` writes `~/Applications/Trier.app`: an `Info.plist` that declares the app can open `http` and `https` URLs, plus a copy of the `trier` binary. It signs the bundle ad hoc, registers it with Launch Services, records the current default browser, and sets the app as the default for `http` and `https`.
-- When you click a link, macOS launches `Trier.app`. The `LSEnvironment` key in its `Info.plist` sets `TRIER_HANDLER=1`, which makes the binary start as a background app without a Dock icon, receive the URLs, apply the rules, and open each one with `open -b <bundle id>`. It exits shortly after the last link.
+- When you click a link, macOS launches `Trier.app`. The `LSEnvironment` key in its `Info.plist` sets `TRIER_HANDLER=1`, which makes the binary start as a background app without a Dock icon, receive the URLs, apply the rules, and open each one with `open -b <bundle id>`. It exits shortly after the last link. A browser with a `profile` is started as a new instance with the profile on its command line (`open -n -b <bundle id> --args <profile flag> <URL>`), and the browser hands the URL over to its running window.
 - A clicked link is never dropped silently: if the config cannot be loaded, no browser can be decided, or the chosen browser fails to open, the link opens in the browser recorded at `register` and an alert explains why.
 - Local HTML files open in `default_browser` (or the recorded browser), because macOS also makes the default browser the viewer for HTML documents.
 - Launch Services does not pass your shell environment to `Trier.app`. `register` therefore writes the config path and state directory it resolved into `LSEnvironment`, so clicked links read the same files as the command line.
@@ -255,6 +304,8 @@ The skill is embedded in the binary, so it matches the installed version; run `t
 ### Upgrading
 
 `Trier.app` contains a copy of the binary, so after `brew upgrade trier` run `trier register` again to update it. `trier status` warns when the bundle is older than the installed `trier`.
+
+Run `trier register` again **before** adding `profile` to your config. A `Trier.app` from an older version rejects the whole config because of the unknown key, so every clicked link shows an alert and opens in the recorded browser.
 
 ### Uninstalling
 
