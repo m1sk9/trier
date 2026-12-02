@@ -76,7 +76,7 @@ pub enum Violation {
     )]
     UnknownBrowser { location: String, name: BrowserName },
     #[error(
-        "browsers.{name}.profile: trier cannot select a profile for `{bundle_id}` (see \"Profiles\" in the README for the supported browsers)"
+        "browsers.\"{name}\".profile: trier cannot select a profile for `{bundle_id}` (see \"Profiles\" in the README for the supported browsers)"
     )]
     ProfileUnsupported {
         name: BrowserName,
@@ -474,7 +474,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "browsers.safari-work.profile: trier cannot select a profile for `com.apple.Safari` (see \"Profiles\" in the README for the supported browsers)"
+            "browsers.\"safari-work\".profile: trier cannot select a profile for `com.apple.Safari` (see \"Profiles\" in the README for the supported browsers)"
         );
         assert!(matches!(
             err,
