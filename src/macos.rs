@@ -9,7 +9,7 @@ use objc2_core_foundation::CFString;
 use objc2_foundation::{NSBundle, NSString, NSURL};
 use url::Url;
 
-use crate::browser::BundleId;
+use crate::browser::{BundleId, Profile, ProfileStyle};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MacosError {
@@ -36,17 +36,41 @@ const OSASCRIPT: &str = "/usr/bin/osascript";
 const CODESIGN: &str = "/usr/bin/codesign";
 const LSREGISTER: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
-/// argv for opening `url` with the app identified by `bundle_id`.
+/// argv for opening `url` with the app identified by `bundle_id`, in
+/// `profile` when given.
 ///
 /// The URL is its own argv element and no shell is involved, so it is never
 /// interpreted.
-pub fn open_command(bundle_id: &BundleId, url: &Url) -> Vec<OsString> {
-    vec![
+pub fn open_command(bundle_id: &BundleId, profile: Option<&Profile>, url: &Url) -> Vec<OsString> {
+    let Some(profile) = profile else {
+        return vec![
+            OPEN.into(),
+            "-b".into(),
+            bundle_id.as_str().into(),
+            url.as_str().into(),
+        ];
+    };
+    // Without `-n` a running browser receives only the URL and ignores the
+    // profile flag. The URL goes after `--args` because one passed to `open`
+    // itself is delivered by Apple Event, which drops the flags.
+    let mut argv: Vec<OsString> = vec![
         OPEN.into(),
+        "-n".into(),
         "-b".into(),
         bundle_id.as_str().into(),
-        url.as_str().into(),
-    ]
+        "--args".into(),
+    ];
+    match profile.style {
+        ProfileStyle::Chromium => {
+            argv.push(format!("--profile-directory={}", profile.name).into());
+        }
+        ProfileStyle::Firefox => {
+            argv.push("-P".into());
+            argv.push(profile.name.as_str().into());
+        }
+    }
+    argv.push(url.as_str().into());
+    argv
 }
 
 /// argv for showing a modal alert.
@@ -88,8 +112,12 @@ pub fn default_https_handler() -> Option<(PathBuf, BundleId)> {
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
-pub fn open_url_with(bundle_id: &BundleId, url: &Url) -> Result<(), MacosError> {
-    run_checked(open_command(bundle_id, url))
+pub fn open_url_with(
+    bundle_id: &BundleId,
+    profile: Option<&Profile>,
+    url: &Url,
+) -> Result<(), MacosError> {
+    run_checked(open_command(bundle_id, profile, url))
 }
 
 /// argv for ad-hoc signing `bundle` with `identifier`.
@@ -200,12 +228,62 @@ mod tests {
     fn open_command_passes_bundle_id_and_url_as_separate_arguments() {
         let url = Url::parse("https://example.com/a b?x=1&y=$(rm)").unwrap();
         assert_eq!(
-            open_command(&bundle_id("com.apple.Safari"), &url),
+            open_command(&bundle_id("com.apple.Safari"), None, &url),
             [
                 "/usr/bin/open",
                 "-b",
                 "com.apple.Safari",
                 "https://example.com/a%20b?x=1&y=$(rm)"
+            ]
+        );
+    }
+
+    fn profile(style: ProfileStyle, name: &str) -> Profile {
+        Profile {
+            style,
+            name: crate::browser::ProfileName::try_from(name.to_owned()).unwrap(),
+        }
+    }
+
+    #[test]
+    fn open_command_selects_a_chromium_profile_in_a_new_instance() {
+        let url = Url::parse("https://example.com/").unwrap();
+        assert_eq!(
+            open_command(
+                &bundle_id("com.google.Chrome"),
+                Some(&profile(ProfileStyle::Chromium, "Profile 1")),
+                &url
+            ),
+            [
+                "/usr/bin/open",
+                "-n",
+                "-b",
+                "com.google.Chrome",
+                "--args",
+                "--profile-directory=Profile 1",
+                "https://example.com/"
+            ]
+        );
+    }
+
+    #[test]
+    fn open_command_selects_a_firefox_profile_in_a_new_instance() {
+        let url = Url::parse("https://example.com/").unwrap();
+        assert_eq!(
+            open_command(
+                &bundle_id("org.mozilla.firefoxdeveloperedition"),
+                Some(&profile(ProfileStyle::Firefox, "dev-edition-default")),
+                &url
+            ),
+            [
+                "/usr/bin/open",
+                "-n",
+                "-b",
+                "org.mozilla.firefoxdeveloperedition",
+                "--args",
+                "-P",
+                "dev-edition-default",
+                "https://example.com/"
             ]
         );
     }

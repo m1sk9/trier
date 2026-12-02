@@ -2,16 +2,18 @@ use std::path::{Path, PathBuf};
 
 use url::Url;
 
-use crate::browser::BundleId;
+use crate::browser::{BundleId, Profile, app_label};
 use crate::cli::{Report, UrlResolver, load_config};
 use crate::macos::MacosError;
 use crate::paths::PathsError;
 
-/// Opens `url` with the app identified by a bundle id.
+/// Opens `url` with the app identified by a bundle id, in a profile when
+/// given.
 ///
 /// Injected so tests do not launch browsers;
 /// `main.rs` passes [`crate::macos::open_url_with`].
-pub type Opener<'a> = &'a mut dyn FnMut(&BundleId, &Url) -> Result<(), MacosError>;
+pub type Opener<'a> =
+    &'a mut dyn FnMut(&BundleId, Option<&Profile>, &Url) -> Result<(), MacosError>;
 
 /// Opens each of `inputs` in its decided browser.
 ///
@@ -42,10 +44,12 @@ pub fn run(
             .browser
             .as_ref()
             .map_or_else(|| "recorded system default".to_owned(), ToString::to_string);
-        match opener(&decision.bundle_id, &decision.url) {
+        let profile = decision.profile.as_ref();
+        match opener(&decision.bundle_id, profile, &decision.url) {
             Ok(()) => report.out(format_args!(
                 "{} -> {browser} ({})",
-                decision.url, decision.bundle_id
+                decision.url,
+                app_label(&decision.bundle_id, profile)
             )),
             Err(e) => {
                 report.err(format_args!("error: {input}: {e}"));
@@ -67,14 +71,17 @@ mod tests {
     /// host is `fail.example` make the fake opener fail.
     fn open(inputs: &[&str], config: &Path, state: &Path) -> (bool, Vec<String>, String, String) {
         let mut launched = Vec::new();
-        let mut opener = |id: &BundleId, url: &Url| {
+        let mut opener = |id: &BundleId, profile: Option<&Profile>, url: &Url| {
             if url.host_str() == Some("fail.example") {
                 return Err(MacosError::Spawn {
                     program: "fake-open".to_owned(),
                     source: std::io::Error::other("refused"),
                 });
             }
-            launched.push(format!("{id} {url}"));
+            launched.push(match profile {
+                Some(p) => format!("{id} [{}] {url}", p.name),
+                None => format!("{id} {url}"),
+            });
             Ok(())
         };
         let inputs: Vec<String> = inputs.iter().map(|s| (*s).to_owned()).collect();
@@ -194,10 +201,31 @@ mod tests {
             &inputs,
             &example_path(),
             Ok(PathBuf::from(NO_STATE)),
-            &mut |_: &BundleId, _: &Url| Ok(()),
+            &mut |_: &BundleId, _: Option<&Profile>, _: &Url| Ok(()),
             &mut report,
         );
         let streams: Vec<Stream> = report.lines().iter().map(|(s, _)| *s).collect();
         assert_eq!(streams, [Stream::Out, Stream::Err, Stream::Out]);
+    }
+
+    #[test]
+    fn profile_is_passed_to_the_opener_and_shown_in_output() {
+        let config = temp_file(
+            "open",
+            "profile.toml",
+            "version = 1\ndefault_browser = \"chrome-work\"\n\
+             [browsers.chrome-work]\nbundle_id = \"com.google.Chrome\"\nprofile = \"Profile 1\"\n",
+        );
+        let (ok, launched, out, err) =
+            open(&["https://example.com/"], &config, Path::new(NO_STATE));
+        assert!(ok, "{err}");
+        assert_eq!(
+            launched,
+            ["com.google.Chrome [Profile 1] https://example.com/"]
+        );
+        assert_eq!(
+            out,
+            "https://example.com/ -> chrome-work (com.google.Chrome, profile Profile 1)\n"
+        );
     }
 }

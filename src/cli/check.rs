@@ -14,7 +14,7 @@ pub fn run(path: &Path, lookup: AppLookup, report: &mut Report) -> bool {
     };
 
     for (name, custom) in &config.browsers {
-        if let Some(builtin) = builtin_bundle_id(name) {
+        if let Some(builtin) = builtin_bundle_id(name).filter(|b| *b != custom.bundle_id.as_str()) {
             report.out(format_args!(
                 "info: [browsers.\"{name}\"] overrides the built-in `{name}` ({builtin} -> {})",
                 custom.bundle_id
@@ -135,6 +135,18 @@ mod tests {
             ),
             "{out}"
         );
+    }
+
+    #[test]
+    fn builtin_name_redefined_only_to_add_a_profile_is_not_reported_as_an_override() {
+        let path = write_config(
+            "override-profile.toml",
+            "version = 1\n[browsers.google-chrome]\nbundle_id = \"com.google.Chrome\"\nprofile = \"Profile 1\"\n",
+        );
+        let (ok, out, err) = check(&path);
+        assert!(ok, "{err}");
+        assert!(!out.contains("info:"), "{out}");
+        assert!(out.ends_with(&format!("OK: {}\n", path.display())), "{out}");
     }
 
     #[test]

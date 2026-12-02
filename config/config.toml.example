@@ -29,6 +29,17 @@ default_browser = "safari"
 [browsers."firefox@dev"]
 bundle_id = "org.mozilla.firefoxdeveloperedition"
 
+# profile: Optional. Opens links in that profile of the browser. Only Google
+#          Chrome (stable, beta, dev, canary) and Firefox (stable, beta,
+#          developer-edition, nightly) are supported.
+#            Chrome: the profile's directory name, shown as the last part of
+#                    "Profile Path" on chrome://version (`Default`, `Profile 1`).
+#            Firefox: the profile name listed on about:profiles.
+# To add a profile to a built-in name, redefine it here with the same bundle_id.
+[browsers.chrome-work]
+bundle_id = "com.google.Chrome"
+profile = "Profile 1"
+
 # Rules are evaluated in file order; the first rule with a matching host wins.
 #
 # hosts:              Required, non-empty. Each entry is `host[/path]`:

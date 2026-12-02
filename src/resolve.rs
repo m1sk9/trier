@@ -2,7 +2,7 @@ use std::fmt;
 
 use url::Url;
 
-use crate::browser::{BrowserName, BrowserRegistry, BundleId};
+use crate::browser::{BrowserName, BrowserRegistry, BundleId, Profile};
 use crate::config::Config;
 use crate::pattern::HostPattern;
 
@@ -21,6 +21,9 @@ pub struct Decision {
     /// `None` when the bundle id comes from the recorded system default.
     pub browser: Option<BrowserName>,
     pub bundle_id: BundleId,
+    /// `None` when the browser sets no profile or comes from the recorded
+    /// system default.
+    pub profile: Option<Profile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -61,6 +64,7 @@ pub fn decide(
             source,
             browser: Some(name.clone()),
             bundle_id: bundle_id.clone(),
+            profile: registry.profile(name).cloned(),
         })
     };
 
@@ -86,6 +90,7 @@ pub fn decide(
             source: DecisionSource::RecordedSystemDefault,
             browser: None,
             bundle_id: bundle_id.clone(),
+            profile: None,
         });
     }
     Err(ResolveError::NoFallback(url.clone()))
@@ -109,7 +114,11 @@ impl fmt::Display for Decision {
             Some(name) => writeln!(f, "browser:   {name}")?,
             None => writeln!(f, "browser:   -")?,
         }
-        write!(f, "bundle id: {}", self.bundle_id)
+        write!(f, "bundle id: {}", self.bundle_id)?;
+        if let Some(profile) = &self.profile {
+            write!(f, "\nprofile:   {}", profile.name)?;
+        }
+        Ok(())
     }
 }
 
@@ -117,6 +126,7 @@ impl fmt::Display for Decision {
 #[cfg_attr(coverage_nightly, coverage(off))]
 mod tests {
     use super::*;
+    use crate::browser::{ProfileName, ProfileStyle};
 
     const CONFIG: &str = r#"
         version = 1
@@ -262,6 +272,70 @@ mod tests {
         assert!(
             d.to_string()
                 .contains("matched:   recorded system default\nbrowser:   -\n")
+        );
+    }
+
+    const PROFILE_CONFIG: &str = r#"
+        version = 1
+        default_browser = "fx-dev"
+
+        [browsers.chrome-work]
+        bundle_id = "com.google.Chrome"
+        profile = "Profile 1"
+
+        [browsers.fx-dev]
+        bundle_id = "org.mozilla.firefoxdeveloperedition"
+        profile = "dev-edition-default"
+
+        [[rules]]
+        hosts = ["github.com"]
+        browser = "chrome-work"
+    "#;
+
+    #[test]
+    fn rule_browser_carries_its_profile() {
+        let d = decide_str("https://github.com/", &config(PROFILE_CONFIG), None).unwrap();
+        assert_eq!(
+            d.profile,
+            Some(Profile {
+                style: ProfileStyle::Chromium,
+                name: ProfileName::try_from("Profile 1".to_owned()).unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn default_browser_carries_its_profile() {
+        let d = decide_str("https://example.com/", &config(PROFILE_CONFIG), None).unwrap();
+        assert_eq!(d.source, DecisionSource::DefaultBrowser);
+        assert_eq!(
+            d.profile.map(|p| (p.style, p.name.to_string())),
+            Some((ProfileStyle::Firefox, "dev-edition-default".to_owned()))
+        );
+    }
+
+    #[test]
+    fn recorded_default_has_no_profile() {
+        let recorded = bundle_id("com.google.Chrome");
+        let d = decide_str(
+            "https://example.com/",
+            &config("version = 1"),
+            Some(&recorded),
+        )
+        .unwrap();
+        assert_eq!(d.profile, None);
+    }
+
+    #[test]
+    fn display_adds_a_profile_line_only_when_set() {
+        let d = decide_str("https://github.com/", &config(PROFILE_CONFIG), None).unwrap();
+        assert_eq!(
+            d.to_string(),
+            "url:       https://github.com/\n\
+             matched:   rules[0] (github.com)\n\
+             browser:   chrome-work\n\
+             bundle id: com.google.Chrome\n\
+             profile:   Profile 1"
         );
     }
 }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::browser::{BrowserName, BrowserRegistry, BundleId};
+use crate::browser::{BrowserName, BrowserRegistry, BundleId, ProfileName, profile_style};
 use crate::pattern::HostPattern;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -31,6 +31,7 @@ pub struct Rule {
 #[serde(deny_unknown_fields)]
 pub struct CustomBrowser {
     pub bundle_id: BundleId,
+    pub profile: Option<ProfileName>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -74,6 +75,13 @@ pub enum Violation {
         "{location}: unknown browser `{name}` (use a built-in name or define it under [browsers])"
     )]
     UnknownBrowser { location: String, name: BrowserName },
+    #[error(
+        "browsers.{name}.profile: trier cannot select a profile for `{bundle_id}` (see \"Profiles\" in the README for the supported browsers)"
+    )]
+    ProfileUnsupported {
+        name: BrowserName,
+        bundle_id: BundleId,
+    },
 }
 
 struct Violations<'a>(&'a [Violation]);
@@ -121,6 +129,15 @@ impl Config {
             .iter()
             .filter_map(|name| unknown("default_browser".to_owned(), name))
             .collect();
+        violations.extend(
+            self.browsers
+                .iter()
+                .filter(|(_, b)| b.profile.is_some() && profile_style(&b.bundle_id).is_none())
+                .map(|(name, b)| Violation::ProfileUnsupported {
+                    name: name.clone(),
+                    bundle_id: b.bundle_id.clone(),
+                }),
+        );
         for (index, rule) in self.rules.iter().enumerate() {
             if rule.hosts.is_empty() {
                 violations.push(Violation::EmptyHosts { index });
@@ -383,5 +400,120 @@ mod tests {
             err.to_string()
                 .starts_with("failed to read /nonexistent/trier/config.toml")
         );
+    }
+
+    #[test]
+    fn custom_browser_accepts_a_profile() {
+        let config = parse(
+            r#"
+            version = 1
+            [browsers.chrome-work]
+            bundle_id = "com.google.Chrome"
+            profile = "Profile 1"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            config.browsers[&name("chrome-work")]
+                .profile
+                .as_ref()
+                .map(ProfileName::as_str),
+            Some("Profile 1")
+        );
+    }
+
+    #[test]
+    fn profile_is_optional() {
+        let config = parse(
+            r#"
+            version = 1
+            [browsers."firefox@dev"]
+            bundle_id = "org.mozilla.firefoxdeveloperedition"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.browsers[&name("firefox@dev")].profile, None);
+    }
+
+    #[test]
+    fn rejects_empty_profile() {
+        let err = parse_error(
+            r#"
+            version = 1
+            [browsers.chrome-work]
+            bundle_id = "com.google.Chrome"
+            profile = " "
+            "#,
+        );
+        assert!(err.contains("profile must not be empty"), "{err}");
+    }
+
+    #[test]
+    fn rejects_profile_starting_with_dash() {
+        let err = parse_error(
+            r#"
+            version = 1
+            [browsers.fx]
+            bundle_id = "org.mozilla.firefox"
+            profile = "-safe-mode"
+            "#,
+        );
+        assert!(err.contains("invalid profile `-safe-mode`"), "{err}");
+    }
+
+    #[test]
+    fn rejects_profile_for_a_browser_without_profile_support() {
+        let err = parse(
+            r#"
+            version = 1
+            [browsers.safari-work]
+            bundle_id = "com.apple.Safari"
+            profile = "Work"
+            "#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "browsers.safari-work.profile: trier cannot select a profile for `com.apple.Safari` (see \"Profiles\" in the README for the supported browsers)"
+        );
+        assert!(matches!(
+            err,
+            ConfigError::Invalid(v) if matches!(v[..], [Violation::ProfileUnsupported { .. }])
+        ));
+    }
+
+    #[test]
+    fn profile_violation_is_reported_with_the_others() {
+        let err = parse(
+            r#"
+            version = 1
+            default_browser = "netscape"
+            [browsers.safari-work]
+            bundle_id = "com.apple.Safari"
+            profile = "Work"
+            [[rules]]
+            hosts = []
+            browser = "safari-work"
+            "#,
+        )
+        .unwrap_err();
+        let ConfigError::Invalid(violations) = err else {
+            panic!("expected Invalid, got {err:?}");
+        };
+        assert_eq!(violations.len(), 3);
+    }
+
+    #[test]
+    fn rejects_profile_on_a_rule() {
+        let err = parse_error(
+            r#"
+            version = 1
+            [[rules]]
+            hosts = ["github.com"]
+            browser = "google-chrome"
+            profile = "Profile 1"
+            "#,
+        );
+        assert!(err.contains("unknown field `profile`"), "{err}");
     }
 }
