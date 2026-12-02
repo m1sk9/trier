@@ -123,7 +123,7 @@ A pattern is `host[/path]`:
 
 Built-in names are Homebrew cask tokens:
 
-`brave-browser`, `firefox`, `firefox@developer-edition`, `firefox@nightly`, `google-chrome`, `google-chrome@dev`, `microsoft-edge`, `microsoft-edge@beta`, `microsoft-edge@dev`, `mullvad-browser`, `opera`, `orion`, `safari`, `tor-browser`, `ungoogled-chromium`, `vivaldi`, `waterfox`, `zen`
+`brave-browser`, `firefox`, `firefox@developer-edition`, `firefox@nightly`, `google-chrome`, `google-chrome@beta`, `google-chrome@canary`, `google-chrome@dev`, `microsoft-edge`, `microsoft-edge@beta`, `microsoft-edge@dev`, `mullvad-browser`, `opera`, `orion`, `safari`, `tor-browser`, `ungoogled-chromium`, `vivaldi`, `waterfox`, `zen`
 
 Any other app needs a `[browsers]` entry with its bundle identifier. `trier browsers` lists every known browser with its bundle id and install path; for an app it does not know, read the id with:
 

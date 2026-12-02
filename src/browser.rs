@@ -13,6 +13,9 @@ use crate::config::CustomBrowser;
 /// it must be exact); unverified ids would silently open nothing.
 /// `firefox@beta` / `firefox@esr` are absent: they install as `Firefox.app`
 /// with the same bundle id as `firefox`.
+/// `google-chrome@beta` / `google-chrome@canary` have no `quit:`; their ids
+/// come from the `~/Library/Preferences/<bundle id>.plist` in the cask's
+/// `zap:` stanza.
 pub const BUILTIN: &[(&str, &str)] = &[
     // Not in `quit:`; matches MAC_BUNDLE_ID in brave-core's BRANDING.
     ("brave-browser", "com.brave.Browser"),
@@ -23,6 +26,8 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ),
     ("firefox@nightly", "org.mozilla.nightly"),
     ("google-chrome", "com.google.Chrome"),
+    ("google-chrome@beta", "com.google.Chrome.beta"),
+    ("google-chrome@canary", "com.google.Chrome.canary"),
     ("google-chrome@dev", "com.google.Chrome.dev"),
     ("microsoft-edge", "com.microsoft.edgemac"),
     ("microsoft-edge@beta", "com.microsoft.edgemac.Beta"),

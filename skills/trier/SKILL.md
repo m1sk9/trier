@@ -43,7 +43,7 @@ include_subdomains = true        # optional, default false
 ```
 
 - `rules[].hosts` is a non-empty list; `rules[].browser` is a built-in or `[browsers]` name.
-- Built-in names are Homebrew cask tokens: `brave-browser`, `firefox`, `firefox@developer-edition`, `firefox@nightly`, `google-chrome`, `google-chrome@dev`, `microsoft-edge`, `microsoft-edge@beta`, `microsoft-edge@dev`, `mullvad-browser`, `opera`, `orion`, `safari`, `tor-browser`, `ungoogled-chromium`, `vivaldi`, `waterfox`, `zen`. `trier browsers` lists them with install paths.
+- Built-in names are Homebrew cask tokens: `brave-browser`, `firefox`, `firefox@developer-edition`, `firefox@nightly`, `google-chrome`, `google-chrome@beta`, `google-chrome@canary`, `google-chrome@dev`, `microsoft-edge`, `microsoft-edge@beta`, `microsoft-edge@dev`, `mullvad-browser`, `opera`, `orion`, `safari`, `tor-browser`, `ungoogled-chromium`, `vivaldi`, `waterfox`, `zen`. `trier browsers` lists them with install paths.
 - Any other app needs `[browsers.<name>]` with its bundle id: `mdls -name kMDItemCFBundleIdentifier -raw /Applications/<App>.app`. Names use `a-z 0-9 @ + . _ -` and start with a letter or digit. Defining a built-in name overrides its bundle id.
 
 ## Which browser opens a URL
