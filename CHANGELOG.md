@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/m1sk9/trier/compare/v0.3.0...v0.3.1) (2026-12-16)
+
+
+### Miscellaneous
+
+* **deps:** update rust crate env_logger to v0.11.13 ([#40](https://github.com/m1sk9/trier/issues/40)) ([faa2432](https://github.com/m1sk9/trier/commit/faa24322e38d0ccabdf54951ffef721109ccfc18))
+* **deps:** update rust crate serde to v1.0.230 ([#38](https://github.com/m1sk9/trier/issues/38)) ([39e41d8](https://github.com/m1sk9/trier/commit/39e41d85f24414b182f5584ce1454bf947901e8e))
+
 ## [0.3.0](https://github.com/m1sk9/trier/compare/v0.2.0...v0.3.0) (2026-12-02)
 
 
