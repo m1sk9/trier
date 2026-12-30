@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.1](https://github.com/m1sk9/trier/compare/v0.3.0...v0.3.1) (2026-12-30)
+
+
+### Miscellaneous
+
+* **deps:** update codecov/codecov-action action to v7.2.0 ([#44](https://github.com/m1sk9/trier/issues/44)) ([618e907](https://github.com/m1sk9/trier/commit/618e90764d92dcb3b1c323bb2d07c4330ea4d024))
+* **deps:** update rust crate env_logger to v0.11.13 ([#40](https://github.com/m1sk9/trier/issues/40)) ([faa2432](https://github.com/m1sk9/trier/commit/faa24322e38d0ccabdf54951ffef721109ccfc18))
+* **deps:** update rust crate serde to v1.0.230 ([#38](https://github.com/m1sk9/trier/issues/38)) ([39e41d8](https://github.com/m1sk9/trier/commit/39e41d85f24414b182f5584ce1454bf947901e8e))
+* **deps:** update rust crate thiserror to v2.0.22 ([#41](https://github.com/m1sk9/trier/issues/41)) ([0dda8c7](https://github.com/m1sk9/trier/commit/0dda8c735624035dd4498a1f2040b32b14351cc3))
+* **deps:** update rust crate thiserror to v2.0.23 ([#42](https://github.com/m1sk9/trier/issues/42)) ([3274cc8](https://github.com/m1sk9/trier/commit/3274cc814209e15939cda6727cfacf3f4c485a38))
+* **deps:** update rust crate thiserror to v2.0.24 ([#43](https://github.com/m1sk9/trier/issues/43)) ([966f887](https://github.com/m1sk9/trier/commit/966f8872bfbd17b7942cb89b69f6f061ffa35460))
+
 ## [0.3.0](https://github.com/m1sk9/trier/compare/v0.2.0...v0.3.0) (2026-12-02)
 
 
